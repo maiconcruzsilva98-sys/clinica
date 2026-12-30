@@ -1,0 +1,166 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>Consultório</title>
+<style>
+:root{--fundo:#eef4f4;--papel:#fff;--tinta:#12313a;--mar:#0b6e75;--linha:#cbdcdd;--alerta:#a8321f}
+*{box-sizing:border-box}body{margin:0;background:var(--fundo);color:var(--tinta);font:16px/1.5 system-ui,sans-serif}
+header{background:var(--tinta);padding:10px;display:flex;gap:8px;flex-wrap:wrap}
+main{max-width:760px;margin:auto;padding:16px}
+input,select,textarea,button{font:inherit;padding:10px;border:1px solid var(--linha);border-radius:6px;background:#fff;color:var(--tinta);max-width:100%}
+button{background:var(--mar);color:#fff;border:0;cursor:pointer}
+form{display:grid;gap:8px;margin:12px 0}
+.item{background:var(--papel);border-bottom:1px solid var(--linha);padding:12px;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center}
+.alerta{color:var(--alerta);font-weight:600}h2{margin:24px 0 8px}a{color:var(--mar)}summary{cursor:pointer;padding:8px 0;font-weight:600}
+[hidden]{display:none!important}
+.barra{display:flex;gap:8px;flex-wrap:wrap}.livre{background:none;color:var(--mar);border:1px dashed var(--mar);padding:4px 10px}
+.hora{display:flex;gap:10px;border-bottom:1px solid var(--linha);padding:6px 0;align-items:center}.hora>b{width:52px}.hora>div{flex:1}
+</style></head><body>
+<header hidden><button data-ir="hoje">Hoje</button><button data-ir="semana">Semana</button><button data-ir="painel">Painel</button><button data-ir="folgas">Dias fechados</button><button data-ir="pacientes">Pacientes</button><button id="sair">Sair</button></header>
+<main id="tela">Carregando…</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+
+<script>
+const SUPABASE_URL="https://zexxqhjdutftjooctduu.supabase.co", SUPABASE_KEY="sb_publishable_tPWbFOytJFhf--g4SkKAvg_bwUiSkxk";
+const db=supabase.createClient(SUPABASE_URL,SUPABASE_KEY), $=s=>document.querySelector(s), tela=$('#tela');
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>`&#${c.charCodeAt(0)};`);
+const dia=(d=new Date())=>d.toLocaleDateString('sv');
+const br=d=>d?d.split('-').reverse().join('/'):'';
+const ok=({data,error})=>{if(error){alert('Não foi possível concluir: '+error.message);throw error}return data};
+const zap=(p,txt)=>{let n=(p.telefone||'').replace(/\D/g,'');if(!n)return'';if(n.length<=11)n='55'+n;
+  return `<a target="_blank" rel="noopener" href="https://wa.me/${n}?text=${encodeURIComponent(txt)}">WhatsApp</a>`};
+const form=(sel,fn)=>$(sel).onsubmit=async e=>{e.preventDefault();const b=e.submitter;b.disabled=true;
+  try{await fn(Object.fromEntries(new FormData(e.target)),e.target)}finally{b.disabled=false}};
+const TURNOS=[['08:00','12:00'],['13:00','18:00']], DIAS=6; // horário do consultório; 6 = segunda a sábado
+const tipos=`<select name="tipo" required><option value="">Tipo de atendimento</option><option value="10:Avaliação">Avaliação (10 min)</option><option value="40:Limpeza">Limpeza (40 min)</option><option value="60:Restauração">Restauração (1 h)</option></select>`;
+const marcar=async d=>{const [duracao,nome]=d.tipo.split(':');ok(await db.from('consultas').insert({paciente_id:d.paciente_id,inicio:new Date(d.inicio).toISOString(),duracao:+duracao,motivo:d.motivo||nome}))};
+const hm=d=>d.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
+const status=['marcada','confirmada','compareceu','faltou','cancelada'];
+const linhaConsulta=(c,quem)=>`<div class="item"><span>${new Date(c.inicio).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'})} até ${hm(new Date(+new Date(c.inicio)+c.duracao*60000))} ${quem} ${esc(c.motivo)}</span>
+<select data-consulta="${c.id}">${status.map(s=>`<option ${s==c.status?'selected':''}>${s}</option>`).join('')}</select></div>`;
+const ligaStatus=()=>tela.querySelectorAll('[data-consulta]').forEach(s=>s.onchange=async()=>ok(await db.from('consultas').update({status:s.value}).eq('id',s.dataset.consulta)));
+
+async function hoje(){
+  const ini=new Date();ini.setHours(0,0,0,0);const fim=new Date(ini);fim.setDate(fim.getDate()+2);
+  const lim=new Date();lim.setDate(lim.getDate()+7);
+  const ag=ok(await db.from('consultas').select('*,pacientes(*)').gte('inicio',ini.toISOString()).lt('inicio',fim.toISOString()).order('inicio'));
+  const rt=ok(await db.from('prontuario').select('*,pacientes(*)').eq('retorno_feito',false).lte('retorno_em',dia(lim)).order('retorno_em'));
+  const web=ok(await db.from('consultas').select('*,pacientes(*)').eq('origem','site').eq('status','marcada').gt('inicio',new Date().toISOString()).order('inicio'));
+  tela.innerHTML=`<h2>Pedidos online para confirmar</h2>${web.map(c=>`${linhaConsulta(c,`<b>${esc(c.pacientes.nome)}</b>`)}<div class="item">${zap(c.pacientes,`Olá! Recebemos seu pedido de consulta para ${new Date(c.inicio).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'})}. Podemos confirmar?`)}</div>`).join('')||'<p>Nenhum pedido novo.</p>'}
+  <h2>Agenda de hoje e amanhã</h2>${ag.map(c=>`${linhaConsulta(c,`<b>${esc(c.pacientes.nome)}</b>`)}<div class="item">${zap(c.pacientes,`Olá, ${c.pacientes.nome}! Podemos confirmar sua consulta em ${new Date(c.inicio).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'})}?`)}</div>`).join('')||'<p>Nenhuma consulta. Marque pela ficha do paciente.</p>'}
+  <h2>Retornos para chamar</h2>${rt.map(r=>`<div class="item"><span><b data-abrir="${r.paciente_id}">${esc(r.pacientes.nome)}</b><br>${esc(r.procedimento)}, retorno em ${br(r.retorno_em)}</span><span>${r.pacientes.aceita_whatsapp?zap(r.pacientes,`Olá, ${r.pacientes.nome}! Aqui é do consultório. Está na hora do seu retorno. Quer que a gente veja um horário?`):'Não enviar WhatsApp'} <button data-feito="${r.id}">Já resolvido</button></span></div>`).join('')||'<p>Nenhum retorno pendente.</p>'}`;
+  ligaStatus();
+  tela.querySelectorAll('[data-feito]').forEach(b=>b.onclick=async()=>{ok(await db.from('prontuario').update({retorno_feito:true}).eq('id',b.dataset.feito));hoje()});
+  tela.querySelectorAll('[data-abrir]').forEach(b=>b.onclick=()=>ficha(b.dataset.abrir));
+}
+
+async function semana(ref=new Date()){
+  const seg=new Date(ref);seg.setHours(0,0,0,0);seg.setDate(seg.getDate()-(seg.getDay()+6)%7);
+  const fim=new Date(seg);fim.setDate(fim.getDate()+7);
+  const ag=ok(await db.from('consultas').select('*,pacientes(nome)').gte('inicio',seg.toISOString()).lt('inicio',fim.toISOString()).order('inicio'));
+  const lista=ok(await db.from('pacientes').select('id,nome').order('nome'));
+  const fer=Object.fromEntries(ok(await db.from('feriados').select()).map(f=>[f.dia,f.nome]));
+  const dias=[...Array(7)].map((_,i)=>{const d=new Date(seg);d.setDate(d.getDate()+i);return d})
+    .filter((d,i)=>i<DIAS||ag.some(c=>dia(new Date(c.inicio))==dia(d)));
+  tela.innerHTML=`<h2>Semana de ${br(dia(seg))}</h2><div class="barra"><button data-pula="-7">Anterior</button><button data-pula="0">Esta semana</button><button data-pula="7">Próxima</button></div>
+  <form id="marcar" hidden><b id="quando"></b><select name="paciente_id" required><option value="">Escolha o paciente</option>${lista.map(p=>`<option value="${p.id}">${esc(p.nome)}</option>`).join('')}</select>
+  ${tipos}<input type="datetime-local" name="inicio" required><input name="motivo" placeholder="Observação (opcional)"><button>Marcar consulta</button></form>
+  ${dias.map(d=>{const doDia=ag.filter(c=>dia(new Date(c.inicio))==dia(d));
+    const ocupa=doDia.filter(c=>!['cancelada','faltou'].includes(c.status)).map(c=>[+new Date(c.inicio),+new Date(c.inicio)+c.duracao*60000]);
+    const itens=doDia.map(c=>[+new Date(c.inicio),linhaConsulta(c,`<b>${esc(c.pacientes.nome)}</b>`)]);
+    for(const [a,z] of fer[dia(d)]?[]:TURNOS){let ini=+new Date(dia(d)+'T'+a);const fimT=+new Date(dia(d)+'T'+z);
+      for(const [i,f] of [...ocupa,[fimT,fimT]]){const ate=Math.min(i,fimT);
+        if(ate-ini>=600000)itens.push([ini,`<div class="hora"><button class="livre" data-livre="${dia(d)}T${hm(new Date(ini))}">Livre das ${hm(new Date(ini))} às ${hm(new Date(ate))}</button></div>`]);
+        ini=Math.max(ini,f)}}
+    return `<details ${dia(d)==dia()?'open':''}><summary>${d.toLocaleDateString('pt-BR',{weekday:'long',day:'2-digit',month:'2-digit'})}: ${fer[dia(d)]?'fechado, '+esc(fer[dia(d)]):ocupa.length+' consulta(s)'}</summary>${itens.sort((x,y)=>x[0]-y[0]).map(x=>x[1]).join('')}</details>`}).join('')}`;
+  ligaStatus();
+  tela.querySelectorAll('[data-consulta]').forEach(s=>s.addEventListener('change',()=>setTimeout(()=>semana(seg),600)));
+  tela.querySelectorAll('[data-pula]').forEach(b=>b.onclick=()=>{const n=+b.dataset.pula;if(!n)return semana();const x=new Date(seg);x.setDate(x.getDate()+n);semana(x)});
+  tela.querySelectorAll('[data-livre]').forEach(b=>b.onclick=()=>{const f=$('#marcar');f.hidden=false;f.inicio.value=b.dataset.livre;f.scrollIntoView()});
+  form('#marcar',async d=>{await marcar(d);semana(new Date(d.inicio))});
+}
+
+const todos=async(tabela,cols)=>{let r=[];for(let i=0;;i+=1000){const d=ok(await db.from(tabela).select(cols).order('id').range(i,i+999));r.push(...d);if(d.length<1000)return r}};
+async function painel(){
+  const ps=await todos('pacientes','id,nome,telefone,aceita_whatsapp'), cs=await todos('consultas','paciente_id,inicio,status'), pr=await todos('prontuario','paciente_id,data,procedimento,retorno_em,retorno_feito');
+  const agora=new Date(), mes=dia(agora).slice(0,7), corte=new Date();corte.setMonth(corte.getMonth()-6);const limite=dia(corte);
+  const doMes=cs.filter(c=>dia(new Date(c.inicio)).startsWith(mes)), conta=st=>doMes.filter(c=>c.status==st).length;
+  const vieram=conta('compareceu'), faltas=conta('faltou'), semBaixa=cs.filter(c=>new Date(c.inicio)<agora&&['marcada','confirmada'].includes(c.status)).length;
+  const ultima={};const visto=(id,d)=>{if(!ultima[id]||d>ultima[id])ultima[id]=d};
+  cs.filter(c=>c.status=='compareceu').forEach(c=>visto(c.paciente_id,dia(new Date(c.inicio))));pr.forEach(r=>visto(r.paciente_id,r.data));
+  const marcados=new Set(cs.filter(c=>new Date(c.inicio)>agora&&c.status!='cancelada').map(c=>c.paciente_id));
+  const sumidos=ps.filter(p=>ultima[p.id]&&ultima[p.id]<limite&&!marcados.has(p.id)).sort((a,b)=>ultima[a.id].localeCompare(ultima[b.id]));
+  const proc={};const ano=new Date();ano.setFullYear(ano.getFullYear()-1);
+  pr.filter(r=>r.data>=dia(ano)).forEach(r=>{const n=r.procedimento.trim().toLowerCase();proc[n]=(proc[n]||0)+1});
+  const atrasados=pr.filter(r=>!r.retorno_feito&&r.retorno_em&&r.retorno_em<dia()).length;
+  const linha=(a,b)=>`<div class="item"><span>${a}</span><b>${b}</b></div>`;
+  tela.innerHTML=`<h2>Este mês</h2>${linha('Consultas na agenda',doMes.length-conta('cancelada'))}${linha('Comparecimentos',vieram)}${linha('Faltas',faltas)}${linha('Taxa de faltas',vieram+faltas?Math.round(100*faltas/(vieram+faltas))+'%':'sem dados')}${linha('Canceladas',conta('cancelada'))}
+  <h2>Pendências</h2>${linha('Retornos atrasados (veja a tela Hoje)',atrasados)}${linha('Consultas passadas sem marcar se compareceu',semBaixa)}${linha('Pacientes cadastrados',ps.length)}
+  <h2>Procedimentos mais feitos em 12 meses</h2>${Object.entries(proc).sort((a,b)=>b[1]-a[1]).slice(0,8).map(([n,q])=>linha(esc(n),q)).join('')||'<p>Registre procedimentos no prontuário para ver esta lista.</p>'}
+  <h2>Sem voltar há mais de 6 meses</h2>${sumidos.map(p=>`<div class="item"><span><b>${esc(p.nome)}</b><br>Última visita: ${br(ultima[p.id])}</span><span>${p.aceita_whatsapp?zap(p,`Olá, ${p.nome}! Aqui é do consultório. Faz um tempo desde a sua última visita. Quer agendar uma avaliação?`):'Não enviar WhatsApp'}</span></div>`).join('')||'<p>Nenhum paciente nessa situação.</p>'}`;
+}
+
+async function folgas(){
+  const lista=ok(await db.from('feriados').select().gte('dia',dia()).order('dia'));
+  const ag=ok(await db.from('consultas').select('*,pacientes(*)').gte('inicio',new Date().toISOString()).in('status',['marcada','confirmada']).order('inicio'));
+  const fechados=new Set(lista.map(f=>f.dia)), remarcar=ag.filter(c=>fechados.has(dia(new Date(c.inicio))));
+  tela.innerHTML=`<h2>Fechar uma data</h2><form id="fecha"><label>De <input type="date" name="de" min="${dia()}" required></label><label>Até (só para vários dias) <input type="date" name="ate" min="${dia()}"></label><input name="nome" placeholder="Motivo, ex.: férias, curso" required><button>Não abriremos</button></form>
+  ${remarcar.length?`<h2>Consultas para remarcar</h2>${remarcar.map(c=>`${linhaConsulta(c,`<b>${esc(c.pacientes.nome)}</b>`)}<div class="item">${zap(c.pacientes,`Olá, ${c.pacientes.nome}! Não atenderemos em ${br(dia(new Date(c.inicio)))}. Podemos remarcar sua consulta?`)}</div>`).join('')}`:''}
+  <h2>Próximos dias fechados</h2>${lista.map(f=>`<div class="item"><span><b>${br(f.dia)}</b> ${esc(f.nome)}</span><button data-abre="${f.dia}">Reabrir</button></div>`).join('')||'<p>Nenhuma data fechada.</p>'}`;
+  ligaStatus();
+  form('#fecha',async d=>{const fim=d.ate||d.de;if(fim<d.de){alert('A data final precisa ser igual ou depois da inicial.');return}
+    const linhas=[];for(let x=new Date(d.de+'T12:00');dia(x)<=fim&&linhas.length<90;x.setDate(x.getDate()+1))linhas.push({dia:dia(x),nome:d.nome});
+    ok(await db.from('feriados').upsert(linhas));folgas()});
+  tela.querySelectorAll('[data-abre]').forEach(b=>b.onclick=async()=>{ok(await db.from('feriados').delete().eq('dia',b.dataset.abre));folgas()});
+}
+
+const campos=(p={})=>`<input name="nome" placeholder="Nome completo" required value="${esc(p.nome)}">
+<input name="telefone" placeholder="WhatsApp com DDD" value="${esc(p.telefone)}">
+<label>Nascimento <input type="date" name="nascimento" value="${p.nascimento||''}"></label>
+<input name="alertas" placeholder="Alergias e alertas de saúde" value="${esc(p.alertas)}">
+<textarea name="observacoes" placeholder="Queixas e observações">${esc(p.observacoes)}</textarea>
+<label><input type="checkbox" name="aceita_whatsapp" ${p.aceita_whatsapp===false?'':'checked'}> Aceita mensagens no WhatsApp</label><button>Salvar paciente</button>`;
+const limpa=d=>({...d,nascimento:d.nascimento||null,aceita_whatsapp:!!d.aceita_whatsapp});
+
+async function pacientes(){
+  const lista=ok(await db.from('pacientes').select('id,nome,telefone').order('nome'));
+  tela.innerHTML=`<details><summary>Novo paciente</summary><form id="novo">${campos()}</form></details><input id="busca" placeholder="Buscar por nome ou telefone"><div id="lista"></div>`;
+  const mostra=q=>{$('#lista').innerHTML=lista.filter(p=>(p.nome+p.telefone).toLowerCase().includes(q.toLowerCase())).map(p=>`<div class="item" data-id="${p.id}"><b>${esc(p.nome)}</b><span>${esc(p.telefone)}</span></div>`).join('')||'<p>Nenhum paciente encontrado.</p>'};
+  mostra('');$('#busca').oninput=e=>mostra(e.target.value);
+  $('#lista').onclick=e=>{const i=e.target.closest('[data-id]');if(i)ficha(i.dataset.id)};
+  form('#novo',async d=>ficha(ok(await db.from('pacientes').insert(limpa(d)).select().single()).id));
+}
+
+async function ficha(id){
+  const p=ok(await db.from('pacientes').select().eq('id',id).single());
+  const cs=ok(await db.from('consultas').select().eq('paciente_id',id).order('inicio',{ascending:false}));
+  const pr=ok(await db.from('prontuario').select().eq('paciente_id',id).order('data',{ascending:false}));
+  const ex=ok(await db.storage.from('exames').list(id));
+  tela.innerHTML=`<h2>${esc(p.nome)}</h2><p class="alerta">${esc(p.alertas)}</p><p>Comparecimentos: ${cs.filter(c=>c.status=='compareceu').length}. Faltas: ${cs.filter(c=>c.status=='faltou').length}. ${zap(p,`Olá, ${p.nome}!`)}</p>
+  <details><summary>Dados do paciente</summary><form id="dados">${campos(p)}</form></details>
+  <h2>Consultas</h2><form id="marcar">${tipos}<input type="datetime-local" name="inicio" required><input name="motivo" placeholder="Observação (opcional)"><button>Marcar consulta</button></form>${cs.map(c=>linhaConsulta(c,'')).join('')}
+  <h2>Prontuário</h2><form id="reg"><input type="date" name="data" value="${dia()}" required><input name="procedimento" placeholder="Procedimento" required><textarea name="anotacoes" placeholder="Evolução clínica"></textarea>
+  <select name="meses"><option value="">Sem retorno</option>${[1,3,6,12].map(m=>`<option value="${m}">Retornar em ${m} ${m>1?'meses':'mês'}</option>`).join('')}</select><button>Salvar no prontuário</button></form>
+  ${pr.map(r=>`<div class="item"><span><b>${br(r.data)} ${esc(r.procedimento)}</b><br>${esc(r.anotacoes)}</span><span>${r.retorno_em?'Retorno '+br(r.retorno_em):''}</span></div>`).join('')}
+  <h2>Exames</h2><form id="envio"><input type="file" name="arq" accept="image/*,.pdf" required><button>Enviar exame</button></form>${ex.map(a=>`<div class="item"><span>${esc(a.name)}</span><button data-arq="${esc(a.name)}">Abrir</button></div>`).join('')}`;
+  ligaStatus();
+  form('#dados',async d=>{ok(await db.from('pacientes').update(limpa(d)).eq('id',id));ficha(id)});
+  form('#marcar',async d=>{await marcar({...d,paciente_id:id});ficha(id)});
+  form('#reg',async({meses,...d})=>{let retorno_em=null;if(meses){const x=new Date(d.data+'T12:00');x.setMonth(x.getMonth()+ +meses);retorno_em=dia(x)}
+    ok(await db.from('prontuario').insert({...d,retorno_em,paciente_id:id}));ficha(id)});
+  form('#envio',async(_,f)=>{const a=f.arq.files[0];const nome=Date.now()+'-'+a.name.normalize('NFD').replace(/[^\w.-]/g,'');ok(await db.storage.from('exames').upload(`${id}/${nome}`,a));ficha(id)});
+  tela.querySelectorAll('[data-arq]').forEach(b=>b.onclick=async()=>{const j=window.open();j.location=ok(await db.storage.from('exames').createSignedUrl(`${id}/${b.dataset.arq}`,60)).signedUrl});
+}
+
+function login(){
+  $('header').hidden=true;
+  tela.innerHTML='<h2>Entrar</h2><form id="entrar"><input type="email" name="email" placeholder="E-mail" required><input type="password" name="password" placeholder="Senha" required><button>Entrar</button></form>';
+  form('#entrar',async d=>{ok(await db.auth.signInWithPassword(d));inicio()});
+}
+async function inicio(){
+  const {data}=await db.auth.getSession();if(!data.session)return login();
+  $('header').hidden=false;hoje();
+}
+document.querySelectorAll('[data-ir]').forEach(b=>b.onclick=()=>({hoje,semana,painel,folgas,pacientes})[b.dataset.ir]());
+$('#sair').onclick=async()=>{await db.auth.signOut();login()};
+inicio();
+</script></body></html>

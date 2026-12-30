@@ -1,0 +1,38 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Agende sua consulta</title>
+<meta property="og:title" content="Agende sua consulta"><meta property="og:description" content="Escolha o dia e o horário do seu atendimento.">
+<style>
+body{margin:0;background:#eef4f4;color:#12313a;font:16px/1.5 system-ui,sans-serif}main{max-width:440px;margin:auto;padding:20px}
+input,select,button{font:inherit;padding:12px;border:1px solid #cbdcdd;border-radius:6px;background:#fff;color:#12313a;box-sizing:border-box;width:100%}
+form{display:grid;gap:12px}#horas{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+button{cursor:pointer}button[aria-pressed=true],#enviar{background:#0b6e75;color:#fff}
+</style></head><body><main id="tela"><h1>Agende sua consulta</h1>
+<form id="f"><select name="tipo" required><option value="Avaliação">Avaliação</option><option value="Limpeza">Limpeza</option></select>
+<label>Dia <input type="date" name="dia" required></label><div id="horas"></div><p id="aviso" role="status">Escolha o dia.</p>
+<input name="nome" placeholder="Seu nome completo" minlength="3" maxlength="80" required autocomplete="name">
+<input name="telefone" type="tel" placeholder="WhatsApp com DDD" required autocomplete="tel">
+<label><input type="checkbox" required style="width:auto"> Autorizo o uso dos meus dados para agendamento e contato por WhatsApp.</label>
+<button id="enviar">Pedir horário</button></form></main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+const db=supabase.createClient("https://zexxqhjdutftjooctduu.supabase.co","sb_publishable_tPWbFOytJFhf--g4SkKAvg_bwUiSkxk");
+const f=document.getElementById('f'),horas=document.getElementById('horas'),aviso=document.getElementById('aviso');
+let hora='',pedido=0;const hoje=new Date(),max=new Date();max.setDate(max.getDate()+30);
+f.dia.min=hoje.toLocaleDateString('sv');f.dia.max=max.toLocaleDateString('sv');
+async function carrega(){
+  hora='';horas.innerHTML='';if(!f.dia.value)return;const n=++pedido;aviso.textContent='Buscando horários…';
+  const {data,error}=await db.rpc('horarios_livres',{p_dia:f.dia.value,p_tipo:f.tipo.value});if(n!==pedido)return;
+  if(error){aviso.textContent='Não foi possível buscar os horários. Tente novamente.';return}
+  aviso.textContent=data.length?'Escolha um horário.':'Sem horários neste dia. Escolha outro.';
+  for(const h of data){const b=document.createElement('button');b.type='button';b.textContent=h;
+    b.onclick=()=>{hora=h;[...horas.children].forEach(x=>x.setAttribute('aria-pressed',x===b))};horas.append(b)}
+}
+f.dia.onchange=f.tipo.onchange=carrega;
+f.onsubmit=async e=>{e.preventDefault();if(!hora){aviso.textContent='Escolha um horário.';aviso.scrollIntoView();return}
+  const b=document.getElementById('enviar');b.disabled=true;
+  const {error}=await db.rpc('agendar_online',{p_nome:f.nome.value,p_telefone:f.telefone.value,p_dia:f.dia.value,p_hora:hora,p_tipo:f.tipo.value});
+  b.disabled=false;
+  if(error){const msg=error.message;await carrega();aviso.textContent=msg;aviso.scrollIntoView();return}
+  document.getElementById('tela').innerHTML=`<h1>Pedido enviado</h1><p>${f.dia.value.split('-').reverse().join('/')} às ${hora}. Vamos confirmar pelo WhatsApp.</p>`;
+};
+</script></body></html>
